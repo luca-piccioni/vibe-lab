@@ -47,20 +47,26 @@ if [[ "$MODEL" == *9B* ]]; then
 elif [[ "$MODEL" == *14B* ]] || [[ "$MODEL" == *24B* ]]; then
     BATCH_ARGS="-b 2048 -ub 1024"
 elif [[ "$MODEL" == *27B* ]] || [[ "$MODEL" == *32B* ]]; then
-    BATCH_ARGS="-b 1024 -ub 512" # Sicurezza per i modelli grandi
+    BATCH_ARGS="-b 2048 -ub 512"
 else
     BATCH_ARGS="-b 1024 -ub 512"
 fi
 
-DEFAULT_BATCH="-np 1 $BATCH_ARGS -fa on --cache-type-k q4_0 --cache-type-v q4_0"
+BATCH_BASE="-np 1 $BATCH_ARGS -fa on --fit on --fit-target 768"
 
 MODE=$(printf "q4\nq8\ndefault" | fzf --prompt="Select KV Cache Mode > ")
 
-DEFAULT_BATCH="-np 1 $BATCH_ARGS -fa on";
+CACHE_ARGS=""
 if   [[ "$MODE" == "q4" ]]; then
-    DEFAULT_BATCH="--cache-type-k q4_0 --cache-type-v q4_0"
+    CACHE_ARGS="--cache-type-k q4_0 --cache-type-v q4_0"
 elif [[ "$MODE" == "q8" ]]; then
-    DEFAULT_BATCH="--cache-type-k q8_0 --cache-type-v q8_0"
+    CACHE_ARGS="--cache-type-k q8_0 --cache-type-v q8_0"
+fi
+
+if [[ -n "$CACHE_ARGS" ]]; then
+    DEFAULT_BATCH="$BATCH_BASE $CACHE_ARGS"
+else
+    DEFAULT_BATCH="$BATCH_BASE"
 fi
 
 # ----------------------------
@@ -87,7 +93,7 @@ BASE_CTX_MAX=32768
 BASE_CTX_DEFAULT=16536
 BASE_SUPPORT_YARN=false
 USE_JINJA=false
-USE_CHAT_KWARGS=true
+USE_CHAT_KWARGS=false
 
 # Thinking (General)
 PRESET_THINKING_GENERAL_TEMP=
@@ -124,14 +130,17 @@ PRESET_INSTRUCT_PRECISE_REPEAT_PENALTY=
 # Set the model-specific limits
 if   is_qwen35_model; then
     BASE_CTX_MAX=262144
-    BASE_CTX_DEFAULT=$(( BASE_CTX_MAX / 2 ))
     BASE_SUPPORT_YARN=true
+    USE_CHAT_KWARGS=true
     USE_JINJA=false
 
+    # Default context sizes optimized for 16GB VRAM KV cache fit
     if   [[ "$MODEL" == *35B* ]]; then
         BASE_CTX_DEFAULT="65536"
     elif [[ "$MODEL" == *27B* ]]; then
-        BASE_CTX_DEFAULT="48128"
+        BASE_CTX_DEFAULT="49152"
+    else
+        BASE_CTX_DEFAULT=$(( BASE_CTX_MAX / 2 ))
     fi
     
     # Thinking (General)
@@ -165,14 +174,14 @@ if   is_qwen35_model; then
     PRESET_INSTRUCT_PRECISE_MIN_P=0.0
     PRESET_INSTRUCT_PRECISE_PRESENCE_PENALTY=1.5
     PRESET_INSTRUCT_PRECISE_REPEAT_PENALTY=1.0
-
+    
 elif is_devstral2_model; then
     BASE_CTX_MAX=262144
     BASE_CTX_DEFAULT=$(( BASE_CTX_MAX / 2 ))
     BASE_SUPPORT_YARN=true
     USE_JINJA=true
 
-     # Thinking (General)
+    # Thinking (General)
     PRESET_THINKING_GENERAL_TEMP=0.15
     PRESET_THINKING_GENERAL_MIN_P=0.01
 
@@ -236,7 +245,6 @@ elif is_gpt_oss; then
     BASE_CTX_MAX=131072
     BASE_CTX_DEFAULT=$(( BASE_CTX_MAX / 2 ))
     BASE_SUPPORT_YARN=true
-    USE_CHAT_KWARGS=false
 
     # Thinking (General)
     PRESET_THINKING_GENERAL_TEMP=1.0
@@ -447,14 +455,9 @@ echo "🧠 Mode: $MODE → Model config: $MODEL_CONFIG"
 # ----------------------------
 # 5️⃣ Agentic / server mode
 # ----------------------------
-AGENT_MODE=$(printf "standard\nagentic (continuous batching + defrag)" | fzf --prompt="Server mode > ")
-
-if [[ "$AGENT_MODE" == agentic* ]]; then
-    AGENT_FLAGS="--cont-batching --defrag-thold 0.2"
-else
-    AGENT_FLAGS=""
-fi
-echo "🤖 Server mode: $AGENT_MODE → Flags: $AGENT_FLAGS"
+AGENT_MODE="agentic"
+AGENT_FLAGS="--cont-batching"
+echo "🤖 Server mode: $AGENT_MODE (default) → Flags: $AGENT_FLAGS"
 
 # ----------------------------
 # 5️⃣ Check for multimodal projector

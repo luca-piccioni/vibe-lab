@@ -24,25 +24,6 @@ shellcheck run-llama.cpp.sh vibe.sh
 ## Code Style
 - `set -eu pipefail`, quote all vars, `[[ ]]` for conditionals
 - UPPER_SNAKE_CASE constants, PascalCase selections, snake_case functions
-- Emoji headers: `# 1️⃣ Section`
-
-## Configuration
-- Models: `~/ggufs` (mounted to `/models`)
-- Default batch: `-np 1 -b 1024 -ub 512 -fa on --cache-type-k q4_0 --cache-type-v q4_0`
-
-## Context Size Rules
-- 27B: 262144 if VRAM≥20GB, else 49152
-- 9B: 262144
-- 35B: 65536
-- Default: 32768
-
-## Modes
-| Mode      | Temp | Thinking |
-|-----------|------|----------|
-| thinking  | 1.0  | enabled  |
-| coding    | 0.6  | enabled  |
-| fast      | 0.7  | disabled |
-| reasoning | 1.0  | disabled |
 
 ## Usage
 ```bash
