@@ -342,9 +342,9 @@ fi
 # Build unified menu with YARN indicators and fixed context sizes
 CTX_OPTIONS="Keep default ($BASE_CTX_DEFAULT)\nUse maximum ($BASE_CTX_MAX)"
 
-# Add fixed context size options (4K, 8K, 16K, 32K, 64K, 128K) if less than max
-for FIXED_CTX in 4096 8192 16384 32768 65536 131072; do
-    if [[ "$FIXED_CTX" -lt "$BASE_CTX_MAX" ]]; then
+# Add fixed context size options (4K to 256K) if less than max
+for FIXED_CTX in 4096 8192 16384 32768 65536 131072 196608 262144; do
+    if [[ "$FIXED_CTX" -le "$BASE_CTX_MAX" ]]; then
         case $FIXED_CTX in
             4096) CTX_LABEL="4K" ;;
             8192) CTX_LABEL="8K" ;;
@@ -352,14 +352,25 @@ for FIXED_CTX in 4096 8192 16384 32768 65536 131072; do
             32768) CTX_LABEL="32K" ;;
             65536) CTX_LABEL="64K" ;;
             131072) CTX_LABEL="128K" ;;
+            196608) CTX_LABEL="192K" ;;
+            262144) CTX_LABEL="256K" ;;
         esac
         CTX_OPTIONS+="\n$CTX_LABEL ($FIXED_CTX)"
     fi
 done
 
+# Add extended context sizes with YaRN if model supports YaRN
 if [[ "$BASE_SUPPORT_YARN" == true ]]; then
-    CTX_OPTIONS+="\nUse maximum with YaRN ($BASE_CTX_MAX) (YARN)"
+    for MULT in 2 4; do
+        FIXED_CTX=$(( BASE_CTX_MAX * MULT ))
+        case $MULT in
+            2) CTX_LABEL="2x YARN" ;;
+            4) CTX_LABEL="4x YARN" ;;
+        esac
+        CTX_OPTIONS+="\n$FIXED_CTX ($CTX_LABEL)"
+    done
 fi
+
 CUSTOM_CTX=$(printf "$CTX_OPTIONS" | fzf --prompt="Select Context Size > ")
 
 CTX_SIZE=
@@ -369,13 +380,9 @@ if [[ "$CUSTOM_CTX" == *"Keep default"* ]]; then
     CTX_SIZE=$BASE_CTX_DEFAULT
 elif [[ "$CUSTOM_CTX" == *"Use maximum"* && "$CUSTOM_CTX" != *"YaRN"* ]]; then
     CTX_SIZE=$BASE_CTX_MAX
-elif [[ "$CUSTOM_CTX" == *"Use maximum with YaRN"* ]]; then
-    CTX_SIZE=$BASE_CTX_MAX
-    YARN_SCALE=$(python3 -c "print(1.0 / (($BASE_CTX_MAX) / $BASE_CTX_DEFAULT))")
-    YARN_FLAGS="--rope-scaling yarn --rope-freq-scale $YARN_SCALE --yarn-orig-ctx $BASE_CTX_DEFAULT"
 elif [[ "$CUSTOM_CTX" == *"4K"* ]]; then
     CTX_SIZE=4096
-elif [[ "$CUSTOM_CTX" == *"8K"* ]]; thenPoint 1
+elif [[ "$CUSTOM_CTX" == *"8K"* ]]; then
     CTX_SIZE=8192
 elif [[ "$CUSTOM_CTX" == *"16K"* ]]; then
     CTX_SIZE=16384
@@ -385,6 +392,17 @@ elif [[ "$CUSTOM_CTX" == *"64K"* ]]; then
     CTX_SIZE=65536
 elif [[ "$CUSTOM_CTX" == *"128K"* ]]; then
     CTX_SIZE=131072
+elif [[ "$CUSTOM_CTX" == *"192K"* ]]; then
+    CTX_SIZE=196608
+elif [[ "$CUSTOM_CTX" == *"2x YARN"* ]]; then
+    CTX_SIZE=$(( BASE_CTX_MAX * 2 ))
+elif [[ "$CUSTOM_CTX" == *"4x YARN"* ]]; then
+    CTX_SIZE=$(( BASE_CTX_MAX * 4 ))
+fi
+
+if [[ -n "$CTX_SIZE" && "$CTX_SIZE" -gt "$BASE_CTX_MAX" ]]; then
+    YARN_SCALE=$(python3 -c "print(1.0 / (($CTX_SIZE) / $BASE_CTX_MAX))")
+    YARN_FLAGS="--rope-scaling yarn --rope-freq-scale $YARN_SCALE --yarn-orig-ctx $BASE_CTX_MAX"
 fi
 
 # ----------------------------
