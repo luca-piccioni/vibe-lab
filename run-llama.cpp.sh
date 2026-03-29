@@ -182,11 +182,11 @@ QWEN35_9B_ATTN_LAYERS=8
 QWEN35_9B_KV_HEADS=4
 QWEN35_9B_HEAD_DIM=256
 
-QWEN35_27B_ATTN_LAYERS=12
+QWEN35_27B_ATTN_LAYERS=48
 QWEN35_27B_KV_HEADS=8
 QWEN35_27B_HEAD_DIM=128
 
-QWEN35_35B_ATTN_LAYERS=16
+QWEN35_35B_ATTN_LAYERS=64
 QWEN35_35B_KV_HEADS=8
 QWEN35_35B_HEAD_DIM=128
 
@@ -199,13 +199,14 @@ compute_qwen35_9b_ctx() {
 compute_qwen35_27b_ctx() {
     local model_path="$1"
     local cache_mode="$2"
-    _compute_qwen35_ctx "$model_path" "$cache_mode" 12 8 128
+    _compute_qwen35_ctx "$model_path" "$cache_mode" 48 8 128
 }
 
 compute_qwen35_35b_ctx() {
     local model_path="$1"
     local cache_mode="$2"
-    _compute_qwen35_ctx "$model_path" "$cache_mode" 16 8 128
+    echo "WARNING: 35B architecture unverified, verify with llama-gguf-dump" >&2
+    _compute_qwen35_ctx "$model_path" "$cache_mode" 64 8 128
 }
 
 _compute_qwen35_ctx() {
@@ -229,13 +230,13 @@ _compute_qwen35_ctx() {
 
     local overhead
     case "$model_path" in
-        *Q8_0*)  overhead=1.06 ;;
-        *Q6_K*)  overhead=1.08 ;;
-        *Q5_K*)  overhead=1.10 ;;
-        *Q4_K*)  overhead=1.12 ;;
-        *Q3_K*)  overhead=1.15 ;;
-        *Q2_K*)  overhead=1.20 ;;
-        *)       overhead=1.10 ;;
+        *Q8_0*)  overhead=1.06 ;;   # file ≈ VRAM, small padding overhead
+        *Q6_K*)  overhead=0.95 ;;   # K-quants: file > VRAM
+        *Q5_K*)  overhead=0.92 ;;
+        *Q4_K*)  overhead=0.90 ;;
+        *Q3_K*)  overhead=0.88 ;;   # file is larger than VRAM footprint
+        *Q2_K*)  overhead=0.85 ;;
+        *)       overhead=0.95 ;;
     esac
 
     local model_vram_mb
