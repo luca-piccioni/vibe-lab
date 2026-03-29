@@ -290,15 +290,7 @@ _compute_qwen35_ctx() {
         echo "4096"; return
     fi
 
-    # --- Round down to nearest power of 2 first ---
-    local rounded
-    rounded=$(awk -v n="$opt_ctx" 'BEGIN { p=1; while(p*2<=n) p*=2; print p }')
-    if (( rounded != opt_ctx )); then
-        _qwen35_debug "  rounding $opt_ctx → $rounded (nearest power of 2)"
-        opt_ctx=$rounded
-    fi
-
-    # --- Then clamp to architectural limit ---
+    # --- Clamp to architectural limit ---
     local native_max=262144
     if (( opt_ctx > native_max )); then
         _qwen35_debug "  clamping $opt_ctx → $native_max (architectural limit)"
