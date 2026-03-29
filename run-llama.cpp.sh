@@ -193,20 +193,23 @@ QWEN35_35B_HEAD_DIM=128
 compute_qwen35_9b_ctx() {
     local model_path="$1"
     local cache_mode="$2"
-    _compute_qwen35_ctx "$model_path" "$cache_mode" 8 4 256
+    _compute_qwen35_ctx "$model_path" "$cache_mode" \
+        "$QWEN35_9B_ATTN_LAYERS" "$QWEN35_9B_KV_HEADS" "$QWEN35_9B_HEAD_DIM"
 }
 
 compute_qwen35_27b_ctx() {
     local model_path="$1"
     local cache_mode="$2"
-    _compute_qwen35_ctx "$model_path" "$cache_mode" 48 8 128
+    _compute_qwen35_ctx "$model_path" "$cache_mode" \
+        "$QWEN35_27B_ATTN_LAYERS" "$QWEN35_27B_KV_HEADS" "$QWEN35_27B_HEAD_DIM"
 }
 
 compute_qwen35_35b_ctx() {
     local model_path="$1"
     local cache_mode="$2"
     echo "WARNING: 35B architecture unverified, verify with llama-gguf-dump" >&2
-    _compute_qwen35_ctx "$model_path" "$cache_mode" 64 8 128
+    _compute_qwen35_ctx "$model_path" "$cache_mode" \
+        "$QWEN35_35B_ATTN_LAYERS" "$QWEN35_35B_KV_HEADS" "$QWEN35_35B_HEAD_DIM"
 }
 
 _compute_qwen35_ctx() {
