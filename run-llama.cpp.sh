@@ -220,13 +220,16 @@ _compute_qwen35_ctx() {
     local attn_layers="$3"
     local kv_heads="$4"
     local head_dim="$5"
-    local total_vram_mb="${VRAM}"
     local reserve_mb=768
+
+    # Use FREE VRAM, not total (CUDA context/driver/display consume ~1-2 GB)
+    local total_vram_mb
+    total_vram_mb=$(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits | head -1)
 
     _qwen35_debug "=== Qwen3.5 KV Cache Computation ==="
     _qwen35_debug "  attn_layers: $attn_layers, kv_heads: $kv_heads, head_dim: $head_dim"
     _qwen35_debug "  cache_mode: $cache_mode"
-    _qwen35_debug "  total_vram_mb: $total_vram_mb"
+    _qwen35_debug "  free_vram_mb: $total_vram_mb"
 
     # --- Validate architecture constants ---
     if [[ -z "$attn_layers" || -z "$kv_heads" || -z "$head_dim" || \
@@ -244,8 +247,8 @@ _compute_qwen35_ctx() {
         *Q6_K*)  overhead=0.95 ;;
         *Q5_K*)  overhead=0.92 ;;
         *Q4_K*)  overhead=0.90 ;;
-        *Q3_K*)  overhead=0.88 ;;
-        *Q2_K*)  overhead=0.85 ;;
+        *Q3_K*)  overhead=0.79 ;;   # back-solved from llama.cpp fit log
+        *Q2_K*)  overhead=0.82 ;;
         *)       overhead=0.95 ;;
     esac
 
