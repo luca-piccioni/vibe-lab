@@ -212,6 +212,8 @@ compute_qwen35_35b_ctx() {
         "$QWEN35_35B_ATTN_LAYERS" "$QWEN35_35B_KV_HEADS" "$QWEN35_35B_HEAD_DIM"
 }
 
+_qwen35_debug() { echo "  $*" >&2; }
+
 _compute_qwen35_ctx() {
     local model_path="$1"
     local cache_mode="$2"
@@ -221,72 +223,87 @@ _compute_qwen35_ctx() {
     local total_vram_mb="${VRAM}"
     local reserve_mb=768
 
-    _debug() { echo "  $*" >&2; }
+    _qwen35_debug "=== Qwen3.5 KV Cache Computation ==="
+    _qwen35_debug "  attn_layers: $attn_layers, kv_heads: $kv_heads, head_dim: $head_dim"
+    _qwen35_debug "  cache_mode: $cache_mode"
+    _qwen35_debug "  total_vram_mb: $total_vram_mb"
 
-    _debug "=== Qwen3.5 KV Cache Computation ==="
-    _debug "  attn_layers: $attn_layers, kv_heads: $kv_heads, head_dim: $head_dim"
-    _debug "  cache_mode: $cache_mode"
-    _debug "  total_vram_mb: $total_vram_mb"
+    # --- Validate architecture constants ---
+    if [[ -z "$attn_layers" || -z "$kv_heads" || -z "$head_dim" || \
+          "$attn_layers" -eq 0 || "$kv_heads" -eq 0 || "$head_dim" -eq 0 ]]; then
+        echo "ERROR: invalid architecture constants (attn=$attn_layers kv=$kv_heads dim=$head_dim)" >&2
+        echo "4096"; return 1
+    fi
 
     local raw_size_mb
     raw_size_mb=$(stat -c%s "$model_path" 2>/dev/null | awk '{printf "%.0f", $1/1048576}' || echo "0")
 
     local overhead
     case "$model_path" in
-        *Q8_0*)  overhead=1.06 ;;   # file ≈ VRAM, small padding overhead
-        *Q6_K*)  overhead=0.95 ;;   # K-quants: file > VRAM
+        *Q8_0*)  overhead=1.06 ;;
+        *Q6_K*)  overhead=0.95 ;;
         *Q5_K*)  overhead=0.92 ;;
         *Q4_K*)  overhead=0.90 ;;
-        *Q3_K*)  overhead=0.88 ;;   # file is larger than VRAM footprint
+        *Q3_K*)  overhead=0.88 ;;
         *Q2_K*)  overhead=0.85 ;;
         *)       overhead=0.95 ;;
     esac
 
     local model_vram_mb
     model_vram_mb=$(echo "$raw_size_mb * $overhead" | bc)
-
-    _debug "  raw_size_mb: $raw_size_mb"
-    _debug "  model_vram_mb (with ${overhead}x overhead): $model_vram_mb"
+    _qwen35_debug "  raw_size_mb: $raw_size_mb"
+    _qwen35_debug "  model_vram_mb (with ${overhead}x overhead): $model_vram_mb"
 
     local bpe
     case "$cache_mode" in
-        fp16)             bpe=2.0000 ;;
-        q8_0)             bpe=1.0625 ;;
-        q4_0|iq4_nl)      bpe=0.5625 ;;
-        mixed_q8k_q4v)    bpe=0.8125 ;;
-        *)                bpe=0.5625 ;;
+        fp16)           bpe=2.0000 ;;
+        q8_0)           bpe=1.0625 ;;
+        q4_0|iq4_nl)    bpe=0.5625 ;;
+        mixed_q8k_q4v)  bpe=0.8125 ;;
+        *)              bpe=0.5625 ;;
     esac
-
-    _debug "  bpe: $bpe"
+    _qwen35_debug "  bpe: $bpe"
 
     local kv_factor
     kv_factor=$(echo "2 * $attn_layers * $kv_heads * $head_dim * $bpe" | bc)
-    _debug "  kv_factor (bytes/token): $kv_factor"
+    _qwen35_debug "  kv_factor (bytes/token): $kv_factor"
 
     local avail_vram_mb
     avail_vram_mb=$(echo "$total_vram_mb - $model_vram_mb - $reserve_mb" | bc)
 
     if (( $(echo "$avail_vram_mb <= 0" | bc -l) )); then
-        _debug "  WARNING: Model does not fit, returning minimal context"
-        echo "4096"
-        return
+        _qwen35_debug "  WARNING: model does not fit, returning minimal context"
+        echo "4096"; return
     fi
 
     local avail_bytes
     avail_bytes=$(echo "$avail_vram_mb * 1048576" | bc)
-
-    _debug "  avail_vram_mb for KV: $avail_vram_mb"
-    _debug "  avail_bytes: $avail_bytes"
+    _qwen35_debug "  avail_vram_mb for KV: $avail_vram_mb"
+    _qwen35_debug "  avail_bytes: $avail_bytes"
 
     local opt_ctx
     opt_ctx=$(echo "$avail_bytes / $kv_factor" | bc | awk '{printf "%.0f", $1}')
-
-    _debug "  computed opt_ctx: $opt_ctx"
+    _qwen35_debug "  computed opt_ctx: $opt_ctx"
 
     if [[ -z "$opt_ctx" ]] || ! [[ "$opt_ctx" =~ ^[0-9]+$ ]]; then
-        _debug "  ERROR: Invalid ctx result, using 4096"
-        echo "4096"
-        return
+        _qwen35_debug "  ERROR: invalid ctx result, using 4096"
+        echo "4096"; return
+    fi
+
+    # --- Clamp to architectural limits ---
+    local native_max=262144
+
+    if (( opt_ctx > native_max )); then
+        _qwen35_debug "  clamping $opt_ctx → $native_max (architectural limit)"
+        opt_ctx=$native_max
+    fi
+
+    # --- Round down to nearest power of 2 ---
+    local rounded
+    rounded=$(awk -v n="$opt_ctx" 'BEGIN { p=1; while(p*2<=n) p*=2; print p }')
+    if (( rounded != opt_ctx )); then
+        _qwen35_debug "  rounding $opt_ctx → $rounded (nearest power of 2)"
+        opt_ctx=$rounded
     fi
 
     echo "$opt_ctx"
