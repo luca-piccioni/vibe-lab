@@ -27,15 +27,64 @@ if [[ -z "$MODEL_DIR" ]]; then
     exit 1
 fi
 
-# Then select quantization file within that directory (excluding mmproj files)
-GGUF_FILE=$(ls -1 "$MODELS_DIR/$MODEL_DIR"/{*.gguf,mmproj-*.gguf} 2>/dev/null | \
-    grep -v '^.*mmproj-' | xargs -n1 basename | fzf --prompt="Select quantization > ")
-if [[ -z "$GGUF_FILE" ]]; then
+# Group multi-file models and select quantization (excluding mmproj files)
+declare -a MODEL_FILES=()
+declare -A MODEL_GROUPS=()
+
+for file in "$MODELS_DIR/$MODEL_DIR"/*.gguf; do
+    [[ -f "$file" ]] || continue
+    basename=$(basename "$file")
+    
+    # Skip mmproj files
+    [[ "$basename" == mmproj-* ]] && continue
+    
+    # Extract base name for split models (e.g., "model-00001-of-00002.gguf" → "model")
+    if [[ "$basename" =~ ^(.+)-[0-9]{5}-of-[0-9]{5}\.gguf$ ]]; then
+        base="${BASH_REMATCH[1]}"
+    else
+        base="$basename"
+    fi
+    
+    # Append to group
+    if [[ -n "${MODEL_GROUPS[$base]:-}" ]]; then
+        MODEL_GROUPS[$base]+=",$file"
+    else
+        MODEL_GROUPS[$base]="$file"
+        MODEL_FILES+=("$base")
+    fi
+done
+
+if [[ ${#MODEL_FILES[@]} -eq 0 ]]; then
     echo "❌ No GGUF files found in $MODELS_DIR/$MODEL_DIR"
     exit 1
 fi
 
-MODEL="$MODEL_DIR/$GGUF_FILE"
+# Show grouped models (with split indicator)
+declare -a DISPLAY_NAMES=()
+for base in "${MODEL_FILES[@]}"; do
+    files="${MODEL_GROUPS[$base]}"
+    file_count=$(echo "$files" | tr ',' '\n' | wc -l)
+    if [[ $file_count -gt 1 ]]; then
+        DISPLAY_NAMES+=("$base (${file_count} parts)")
+    else
+        DISPLAY_NAMES+=("$base")
+    fi
+done
+
+SELECTED_BASE=$(printf '%s\n' "${DISPLAY_NAMES[@]}" | fzf --prompt="Select quantization > ")
+if [[ -z "$SELECTED_BASE" ]]; then
+    echo "❌ No selection made"
+    exit 1
+fi
+
+# Get the first file (llama.cpp uses the first part to load all)
+GGUF_FILE=$(echo "${MODEL_GROUPS[$SELECTED_BASE]}" | cut -d',' -f1)
+GGUF_BASENAME=$(basename "$GGUF_FILE")
+if [[ "$GGUF_BASENAME" =~ ^(.+)-[0-9]{5}-of-[0-9]{5}\.gguf$ ]]; then
+    GGUF_BASENAME="${BASH_REMATCH[1]}.gguf"
+fi
+
+MODEL="$MODEL_DIR/$GGUF_BASENAME"
 echo "✅ Selected model: $MODEL in directory $MODEL_DIR"
 
 # ----------------------------
@@ -127,6 +176,119 @@ PRESET_INSTRUCT_PRECISE_MIN_P=
 PRESET_INSTRUCT_PRECISE_PRESENCE_PENALTY=
 PRESET_INSTRUCT_PRECISE_REPEAT_PENALTY=
 
+# Qwen3.5 Architecture Constants (Hybrid SSM/Attention)
+# Only Gated Attention layers contribute to KV cache; DeltaNet layers have fixed state
+QWEN35_9B_ATTN_LAYERS=8
+QWEN35_9B_KV_HEADS=4
+QWEN35_9B_HEAD_DIM=256
+
+QWEN35_27B_ATTN_LAYERS=12
+QWEN35_27B_KV_HEADS=8
+QWEN35_27B_HEAD_DIM=128
+
+QWEN35_35B_ATTN_LAYERS=16
+QWEN35_35B_KV_HEADS=8
+QWEN35_35B_HEAD_DIM=128
+
+compute_qwen35_9b_ctx() {
+    local model_path="$1"
+    local cache_mode="$2"
+    _compute_qwen35_ctx "$model_path" "$cache_mode" 8 4 256
+}
+
+compute_qwen35_27b_ctx() {
+    local model_path="$1"
+    local cache_mode="$2"
+    _compute_qwen35_ctx "$model_path" "$cache_mode" 12 8 128
+}
+
+compute_qwen35_35b_ctx() {
+    local model_path="$1"
+    local cache_mode="$2"
+    _compute_qwen35_ctx "$model_path" "$cache_mode" 16 8 128
+}
+
+_compute_qwen35_ctx() {
+    local model_path="$1"
+    local cache_mode="$2"
+    local attn_layers="$3"
+    local kv_heads="$4"
+    local head_dim="$5"
+    local total_vram_mb="${VRAM}"
+    local reserve_mb=768
+
+    _debug() { echo "  $*" >&2; }
+
+    _debug "=== Qwen3.5 KV Cache Computation ==="
+    _debug "  attn_layers: $attn_layers, kv_heads: $kv_heads, head_dim: $head_dim"
+    _debug "  cache_mode: $cache_mode"
+    _debug "  total_vram_mb: $total_vram_mb"
+
+    local raw_size_mb
+    raw_size_mb=$(stat -c%s "$model_path" 2>/dev/null | awk '{printf "%.0f", $1/1048576}' || echo "0")
+
+    local overhead
+    case "$model_path" in
+        *Q8_0*)  overhead=1.06 ;;
+        *Q6_K*)  overhead=1.08 ;;
+        *Q5_K*)  overhead=1.10 ;;
+        *Q4_K*)  overhead=1.12 ;;
+        *Q3_K*)  overhead=1.15 ;;
+        *Q2_K*)  overhead=1.20 ;;
+        *)       overhead=1.10 ;;
+    esac
+
+    local model_vram_mb
+    model_vram_mb=$(echo "$raw_size_mb * $overhead" | bc)
+
+    _debug "  raw_size_mb: $raw_size_mb"
+    _debug "  model_vram_mb (with ${overhead}x overhead): $model_vram_mb"
+
+    local bpe
+    case "$cache_mode" in
+        fp16)             bpe=2.0000 ;;
+        q8_0)             bpe=1.0625 ;;
+        q4_0|iq4_nl)      bpe=0.5625 ;;
+        mixed_q8k_q4v)    bpe=0.8125 ;;
+        *)                bpe=0.5625 ;;
+    esac
+
+    _debug "  bpe: $bpe"
+
+    local kv_factor
+    kv_factor=$(echo "2 * $attn_layers * $kv_heads * $head_dim * $bpe" | bc)
+    _debug "  kv_factor (bytes/token): $kv_factor"
+
+    local avail_vram_mb
+    avail_vram_mb=$(echo "$total_vram_mb - $model_vram_mb - $reserve_mb" | bc)
+
+    if (( $(echo "$avail_vram_mb <= 0" | bc -l) )); then
+        _debug "  WARNING: Model does not fit, returning minimal context"
+        echo "4096"
+        return
+    fi
+
+    local avail_bytes
+    avail_bytes=$(echo "$avail_vram_mb * 1048576" | bc)
+
+    _debug "  avail_vram_mb for KV: $avail_vram_mb"
+    _debug "  avail_bytes: $avail_bytes"
+
+    local opt_ctx
+    opt_ctx=$(echo "$avail_bytes / $kv_factor" | bc | awk '{printf "%.0f", $1}')
+
+    _debug "  computed opt_ctx: $opt_ctx"
+
+    if [[ -z "$opt_ctx" ]] || ! [[ "$opt_ctx" =~ ^[0-9]+$ ]]; then
+        _debug "  ERROR: Invalid ctx result, using 4096"
+        echo "4096"
+        return
+    fi
+
+    echo "$opt_ctx"
+}
+
+
 # Set the model-specific limits
 if   is_qwen35_model; then
     BASE_CTX_MAX=262144
@@ -134,13 +296,21 @@ if   is_qwen35_model; then
     USE_CHAT_KWARGS=true
     USE_JINJA=true
 
-    # Default context sizes optimized for 16GB VRAM KV cache fit
-    if   [[ "$MODEL" == *35B* ]]; then
-        BASE_CTX_DEFAULT="65536"
-    elif [[ "$MODEL" == *27B* ]]; then
-        BASE_CTX_DEFAULT="49152"
+    cache_mode="${MODE:-q4}"
+
+    if [[ "$MODEL" == *"9B"* ]]; then
+        BASE_CTX_DEFAULT=$(compute_qwen35_9b_ctx "$MODELS_DIR/$MODEL" "$cache_mode")
+    elif [[ "$MODEL" == *"27B"* ]] || [[ "$MODEL" == *"24B"* ]]; then
+        BASE_CTX_DEFAULT=$(compute_qwen35_27b_ctx "$MODELS_DIR/$MODEL" "$cache_mode")
+    elif [[ "$MODEL" == *"35B"* ]]; then
+        BASE_CTX_DEFAULT=$(compute_qwen35_35b_ctx "$MODELS_DIR/$MODEL" "$cache_mode")
     else
-        BASE_CTX_DEFAULT=$(( BASE_CTX_MAX / 2 ))
+        BASE_CTX_DEFAULT=$(compute_qwen35_9b_ctx "$MODELS_DIR/$MODEL" "$cache_mode")
+    fi
+    
+    # Cap at model's native maximum context length
+    if [[ "$BASE_CTX_DEFAULT" -gt "$BASE_CTX_MAX" ]]; then
+        BASE_CTX_DEFAULT=$BASE_CTX_MAX
     fi
     
     # Thinking (General)
@@ -399,6 +569,8 @@ elif [[ "$CUSTOM_CTX" == *"2x YARN"* ]]; then
 elif [[ "$CUSTOM_CTX" == *"4x YARN"* ]]; then
     CTX_SIZE=$(( BASE_CTX_MAX * 4 ))
 fi
+
+echo "💾 Context length: ${CTX_SIZE} tokens"
 
 if [[ -n "$CTX_SIZE" && "$CTX_SIZE" -gt "$BASE_CTX_MAX" ]]; then
     YARN_SCALE=$(python3 -c "print(1.0 / (($CTX_SIZE) / $BASE_CTX_MAX))")
