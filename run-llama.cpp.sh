@@ -227,7 +227,7 @@ compute_qwen35_35b_ctx() {
         "$QWEN35_35B_ATTN_LAYERS" "$QWEN35_35B_KV_HEADS" "$QWEN35_35B_HEAD_DIM"
 }
 
-_qwen35_debug() { echo "  $*" >&2; }
+_qwen35_debug() { [[ -n "${DEBUG:-}" ]] && echo "  $*" >&2; }
 
 _compute_qwen35_ctx() {
     local model_path="$1"
@@ -772,7 +772,12 @@ fi
 
 # Print command for verification before execution
 echo "📋 Command preview:"
-printf '%s\n' "${CMD[@]}" | sed 's/^/   /'
+echo "  $(printf '%s ' "${CMD[@]}")"
 
-# Execute the command
-"${CMD[@]}"
+# Execute with filtered output (memory fitting + speed metrics only)
+# Set DEBUG=1 to see full output
+if [[ -n "${DEBUG:-}" ]]; then
+    exec "${CMD[@]}"
+else
+    exec "${CMD[@]}" 2>&1 | grep -E "llama_params_fit_impl|load_tensors.*buffer|KV buffer|RS buffer|compute buffer|eval time|tokens per second|progress"
+fi
