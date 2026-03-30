@@ -29,10 +29,13 @@ if docker info 2>/dev/null | grep -q "nvidia"; then
   GPU_FLAGS="--gpus all"
 fi
 
+# Default image, can be overridden via DEVENV_AI_IMAGE env var
+IMAGE="${DEVENV_AI_IMAGE:-devenv-ai:v1.0.0}"
+
 xhost +local:docker
 
 printf "\n🔧 Docker container parameters:\n"
-printf "  📦 Image: devenv-ai:v1.0.0\n"
+printf "  📦 Image: %s\n" "$IMAGE"
 printf "  📁 Working dir: /workspace\n"
 printf "  🖥️  DISPLAY: $DISPLAY\n"
 printf "  🛠️  PATH extras: $PATH_EXTRAS\n"
@@ -61,4 +64,4 @@ docker run --rm -it \
    -e COLORTERM=truecolor \
    -v /tmp/.X11-unix:/tmp/.X11-unix \
    -w /workspace \
-   devenv-ai:v1.0.0
+   "$IMAGE"
