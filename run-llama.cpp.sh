@@ -5,7 +5,14 @@
 
 set -eu pipefail
 
-MODELS_DIR=~/ggufs
+# ----------------------------
+# Dependency & Environment Check
+# ----------------------------
+command -v bc >/dev/null 2>&1 || { echo "❌ Error: 'bc' is required but not installed."; exit 1; }
+command -v fzf >/dev/null 2>&1 || { echo "❌ Error: 'fzf' is required but not installed."; exit 1; }
+command -v nvidia-smi >/dev/null 2>&1 || { echo "❌ Warning: 'nvidia-smi' not found. GPU VRAM detection may fail."; }
+
+MODELS_DIR="${HOME}/ggufs"
 DEFAULT_BATCH=
 LLAMA_ARGS=""
 
@@ -14,7 +21,11 @@ LLAMA_ARGS=""
 # ----------------------------
 LLAMA_IMAGE=$(docker images --format "{{.Repository}}:{{.Tag}}" \
     | grep -i llama \
-    | fzf --prompt="Select llama image > ")
+    | fzf --prompt="Select llama image > " || true)
+if [[ -z "$LLAMA_IMAGE" ]]; then
+    echo "❌ No valid llama.cpp Docker image found"
+    exit 1
+fi
 echo "✅ Selected image: $LLAMA_IMAGE"
 
 # ----------------------------
@@ -88,7 +99,7 @@ MODEL="$MODEL_DIR/$GGUF_BASENAME"
 echo "✅ Selected model: $MODEL in directory $MODEL_DIR"
 
 # ----------------------------
-# 3.1️⃣ Compute Dynamic Batch Size
+# 3️⃣ Compute Dynamic Batch Size & KV Cache Mode
 # ----------------------------
 # Più il modello è grande, più riduciamo il batch per salvare VRAM
 if [[ "$MODEL" == *9B* ]]; then
@@ -103,12 +114,16 @@ fi
 
 BATCH_BASE="-np 1 $BATCH_ARGS -fa on --fit on --fit-target 768"
 
-MODE=$(printf "q4\nq8\ndefault" | fzf --prompt="Select KV Cache Mode > ")
+KV_CACHE_MODE=$(printf "q4\nq8\ndefault" | fzf --prompt="Select KV Cache Mode > ")
+if [[ -z "$KV_CACHE_MODE" ]]; then
+    echo "❌ No selection made for KV Cache Mode"
+    exit 1
+fi
 
 CACHE_ARGS=""
-if   [[ "$MODE" == "q4" ]]; then
+if   [[ "$KV_CACHE_MODE" == "q4" ]]; then
     CACHE_ARGS="--cache-type-k q4_0 --cache-type-v q4_0"
-elif [[ "$MODE" == "q8" ]]; then
+elif [[ "$KV_CACHE_MODE" == "q8" ]]; then
     CACHE_ARGS="--cache-type-k q8_0 --cache-type-v q8_0"
 fi
 
@@ -119,7 +134,7 @@ else
 fi
 
 # ----------------------------
-# 3️⃣ Compute context size & YaRN Selection
+# 4️⃣ Compute context size & YaRN Selection
 # ----------------------------
 get_vram_mb() {
     nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -n1
@@ -311,7 +326,7 @@ if   is_qwen35_model; then
     USE_CHAT_KWARGS=true
     USE_JINJA=true
 
-    cache_mode="${MODE:-q4}"
+    cache_mode="${KV_CACHE_MODE:-q4}"
 
     if [[ "$MODEL" == *"9B"* ]]; then
         BASE_CTX_DEFAULT=$(compute_qwen35_9b_ctx "$MODELS_DIR/$MODEL" "$cache_mode")
@@ -593,9 +608,13 @@ if [[ -n "$CTX_SIZE" && "$CTX_SIZE" -gt "$BASE_CTX_MAX" ]]; then
 fi
 
 # ----------------------------
-# 3.1️⃣ Select thinking mode
+# 5️⃣ Select interaction mode
 # ----------------------------
-MODE=$(printf "coding\nthinking\nreasoning\nfast\ndetermistic" | fzf --prompt="Select mode > ")
+INTERACTION_MODE=$(printf "coding\nthinking\nreasoning\nfast\ndetermistic" | fzf --prompt="Select mode > ")
+if [[ -z "$INTERACTION_MODE" ]]; then
+    echo "❌ No selection made for interaction mode"
+    exit 1
+fi
 
 # Thinking (General)
 PRESET_TEMP=
@@ -605,7 +624,7 @@ PRESET_MIN_P=
 PRESET_PRESENCE_PENALTY=
 PRESET_REPEAT_PENALTY=
 
-case "$MODE" in
+case "$INTERACTION_MODE" in
     thinking)
         PRESET_TEMP=$PRESET_THINKING_GENERAL_TEMP
         PRESET_TOP_P=$PRESET_THINKING_GENERAL_TOP_P
@@ -626,7 +645,7 @@ case "$MODE" in
 
         CHAT_KWARGS='{"enable_thinking":true}'
         ;;
-     reasoning)
+    reasoning)
         PRESET_TEMP=$PRESET_INSTRUCT_GENERAL_TEMP
         PRESET_TOP_P=$PRESET_INSTRUCT_GENERAL_TOP_P
         PRESET_TOP_K=$PRESET_INSTRUCT_GENERAL_TOP_K
@@ -683,17 +702,17 @@ if [[ "$USE_JINJA" == "true" ]]; then
     MODEL_CONFIG+="--jinja "
 fi
 
-echo "🧠 Mode: $MODE → Model config: $MODEL_CONFIG"
+echo "🧠 Mode: $INTERACTION_MODE → Model config: $MODEL_CONFIG"
 
 # ----------------------------
-# 5️⃣ Agentic / server mode
+# 6️⃣ Agentic / server mode
 # ----------------------------
 AGENT_MODE="agentic"
 AGENT_FLAGS="--cont-batching"
 echo "🤖 Server mode: $AGENT_MODE (default) → Flags: $AGENT_FLAGS"
 
 # ----------------------------
-# 5️⃣ Check for multimodal projector
+# 7️⃣ Check for multimodal projector
 # ----------------------------
 MMPROJ_FILE=$(ls "$MODELS_DIR/$MODEL_DIR"/mmproj-*.gguf 2>/dev/null | head -n1 || true)
 MMPROJ_FLAGS=""
@@ -709,7 +728,7 @@ if [[ -n "$MMPROJ_FILE" ]]; then
 fi
 
 # ----------------------------
-# 6️⃣ Run Docker
+# 8️⃣ Run Docker
 # ----------------------------
 
 CHAT_KWARGS_CLI=""
@@ -718,18 +737,42 @@ if [[ "$USE_CHAT_KWARGS" == true ]]; then
 fi
 
 echo "🚀 Launching llama.cpp server..."
-docker run --rm --gpus all \
-    -v "$MODELS_DIR":/models \
-    --network=host \
-	--entrypoint /app/llama-server \
-    "$LLAMA_IMAGE" \
-    $LLAMA_ARGS \
-    --host 0.0.0.0 --port 11433 \
-    -m /models/$MODEL \
-    -c $CTX_SIZE \
-    $DEFAULT_BATCH \
-    $MODEL_CONFIG \
-    $YARN_FLAGS \
-    $AGENT_FLAGS \
-    $MMPROJ_FLAGS \
+
+# Build command array for safe argument handling
+CMD=(
+    docker run --rm --gpus all
+    -v "$MODELS_DIR":/models
+    --network=host
+    --entrypoint /app/llama-server
+    "$LLAMA_IMAGE"
+)
+
+# Add custom LLAMA_ARGS if provided
+if [[ -n "$LLAMA_ARGS" ]]; then
+    read -ra EXTRA_ARGS <<< "$LLAMA_ARGS"
+    CMD+=("${EXTRA_ARGS[@]}")
+fi
+
+CMD+=(
+    --host 0.0.0.0 --port 11433
+    -m "/models/$MODEL"
+    -c "$CTX_SIZE"
+    $DEFAULT_BATCH
+    $YARN_FLAGS
+    $AGENT_FLAGS
+    $MMPROJ_FLAGS
     $CHAT_KWARGS_CLI
+)
+
+# Add model config flags (handle spaces safely)
+if [[ -n "$MODEL_CONFIG" ]]; then
+    read -ra CONFIG_ARGS <<< "$MODEL_CONFIG"
+    CMD+=("${CONFIG_ARGS[@]}")
+fi
+
+# Print command for verification before execution
+echo "📋 Command preview:"
+printf '%s\n' "${CMD[@]}" | sed 's/^/   /'
+
+# Execute the command
+"${CMD[@]}"
