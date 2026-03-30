@@ -220,7 +220,7 @@ _compute_qwen35_ctx() {
     local attn_layers="$3"
     local kv_heads="$4"
     local head_dim="$5"
-    local reserve_mb=768
+    local reserve_mb=512
 
     # Use FREE VRAM, not total (CUDA context/driver/display consume ~1-2 GB)
     local total_vram_mb
@@ -247,7 +247,7 @@ _compute_qwen35_ctx() {
         *Q6_K*)  overhead=0.95 ;;
         *Q5_K*)  overhead=0.92 ;;
         *Q4_K*)  overhead=0.90 ;;
-        *Q3_K*)  overhead=0.79 ;;   # back-solved from llama.cpp fit log
+        *Q3_K*)  overhead=0.85 ;;   # increased to account for actual VRAM usage
         *Q2_K*)  overhead=0.82 ;;
         *)       overhead=0.95 ;;
     esac
@@ -285,7 +285,7 @@ _compute_qwen35_ctx() {
     _qwen35_debug "  avail_bytes: $avail_bytes"
 
     local opt_ctx
-    opt_ctx=$(echo "$avail_bytes / $kv_factor" | bc | awk '{printf "%.0f", $1}')
+    opt_ctx=$(echo "$avail_bytes / $kv_factor * 0.95" | bc | awk '{printf "%.0f", $1}')
     _qwen35_debug "  computed opt_ctx: $opt_ctx"
 
     if [[ -z "$opt_ctx" ]] || ! [[ "$opt_ctx" =~ ^[0-9]+$ ]]; then
