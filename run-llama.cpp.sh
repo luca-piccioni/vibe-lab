@@ -4,6 +4,7 @@
 # Select image, model, thinking mode, agentic mode, and automatically compute ctx size.
 
 set -eu pipefail
+shopt -s nullglob
 
 # ----------------------------
 # Dependency & Environment Check
@@ -518,6 +519,7 @@ elif is_gemma4; then
     BASE_CTX_DEFAULT=$(( BASE_CTX_MAX / 2 ))
     BASE_SUPPORT_YARN=true
     USE_CHAT_KWARGS=true
+    USE_JINJA=true
 
     # Thinking (General)
     PRESET_THINKING_GENERAL_TEMP=1.0
@@ -649,7 +651,7 @@ fi
 # ----------------------------
 # 5️⃣ Select interaction mode
 # ----------------------------
-INTERACTION_MODE=$(printf "coding\nthinking\nreasoning\nfast\ndetermistic" | fzf --prompt="Select mode > ")
+INTERACTION_MODE=$(printf "coding\nthinking\nreasoning\nfast\ndeterministic" | fzf --prompt="Select mode > ")
 if [[ -z "$INTERACTION_MODE" ]]; then
     echo "❌ No selection made for interaction mode"
     exit 1
@@ -704,7 +706,7 @@ case "$INTERACTION_MODE" in
 
         CHAT_KWARGS='{"enable_thinking":false}'
         ;;
-    determistic)
+    deterministic)
         CHAT_KWARGS='{"enable_thinking":false}'
 
         PRESET_TEMP=0.0
