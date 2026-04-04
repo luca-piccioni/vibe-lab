@@ -109,7 +109,7 @@ elif [[ "$MODEL" == *14B* ]] || [[ "$MODEL" == *24B* ]]; then
 elif [[ "$MODEL" == *27B* ]] || [[ "$MODEL" == *32B* ]]; then
     BATCH_ARGS="-b 2048 -ub 512"
 else
-    BATCH_ARGS="-b 1024 -ub 512"
+    BATCH_ARGS="-b 2048 -ub 2048"
 fi
 
 BATCH_BASE="-np 1 $BATCH_ARGS -fa on --fit on --fit-target 768"
@@ -152,6 +152,7 @@ is_gpt_oss() { [[ "$MODEL_DIR" == *gpt-oss* ]]; }
 is_phi4() { [[ "$MODEL_DIR" == *Phi-4* ]]; }
 is_glm() { [[ "$MODEL_DIR" == *GLM* ]]; }
 is_gemma3() { [[ "$MODEL_DIR" == *gemma3* ]]; }
+is_gemma4() { [[ "$MODEL_DIR" == *gemma-4* ]]; }
 
 BASE_CTX_MAX=32768
 BASE_CTX_DEFAULT=16536
@@ -506,6 +507,44 @@ elif is_gemma3; then
     PRESET_INSTRUCT_PRECISE_TOP_P=0.95
     PRESET_INSTRUCT_PRECISE_TOP_K=64
     PRESET_INSTRUCT_PRECISE_MIN_P=0.0
+    PRESET_INSTRUCT_PRECISE_REPEAT_PENALTY=1.0
+
+elif is_gemma4; then
+    if [[ "$MODEL_DIR" == *E2B* ]] || [[ "$MODEL_DIR" == *E4B* ]]; then
+        BASE_CTX_MAX=131072
+    else
+        BASE_CTX_MAX=262144
+    fi
+    BASE_CTX_DEFAULT=$(( BASE_CTX_MAX / 2 ))
+    BASE_SUPPORT_YARN=true
+    USE_CHAT_KWARGS=true
+
+    # Thinking (General)
+    PRESET_THINKING_GENERAL_TEMP=1.0
+    PRESET_THINKING_GENERAL_TOP_P=0.95
+    PRESET_THINKING_GENERAL_TOP_K=64
+    PRESET_THINKING_GENERAL_MIN_P=0.01
+    PRESET_THINKING_GENERAL_REPEAT_PENALTY=1.0
+
+    # Thinking (Precise/Coding)
+    PRESET_THINKING_PRECISE_TEMP=1.0
+    PRESET_THINKING_PRECISE_TOP_P=0.95
+    PRESET_THINKING_PRECISE_TOP_K=64
+    PRESET_THINKING_PRECISE_MIN_P=0.01
+    PRESET_THINKING_PRECISE_REPEAT_PENALTY=1.0
+
+    # Instruct (General)
+    PRESET_INSTRUCT_GENERAL_TEMP=1.0
+    PRESET_INSTRUCT_GENERAL_TOP_P=0.95
+    PRESET_INSTRUCT_GENERAL_TOP_K=64
+    PRESET_INSTRUCT_GENERAL_MIN_P=0.01
+    PRESET_INSTRUCT_GENERAL_REPEAT_PENALTY=1.0
+
+    # Instruct (Reasoning)
+    PRESET_INSTRUCT_PRECISE_TEMP=1.0
+    PRESET_INSTRUCT_PRECISE_TOP_P=0.95
+    PRESET_INSTRUCT_PRECISE_TOP_K=64
+    PRESET_INSTRUCT_PRECISE_MIN_P=0.01
     PRESET_INSTRUCT_PRECISE_REPEAT_PENALTY=1.0
 
 elif is_qwen25_model; then
