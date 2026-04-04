@@ -6,11 +6,30 @@
 set -eu pipefail
 shopt -s nullglob
 
-# ----------------------------
-# Dependency & Environment Check
-# ----------------------------
-command -v docker >/dev/null 2>&1 || { echo "❌ Error: 'docker' is required but not installed."; exit 1; }
-command -v xhost >/dev/null 2>&1 || { echo "⚠️  Warning: 'xhost' not found. GUI apps may not work."; }
+CONFIG_FILE="$HOME/.vibe.shrc"
+
+load_config() {
+    if [[ -f "$CONFIG_FILE" ]]; then
+        source <(grep -E '^[A-Z_]+=' "$CONFIG_FILE")
+    fi
+}
+
+save_config() {
+    local key="$1"
+    local value="$2"
+    local tmpfile="${CONFIG_FILE}.tmp"
+    
+    if [[ -f "$CONFIG_FILE" ]]; then
+        grep -v "^${key}=" "$CONFIG_FILE" > "$tmpfile" || true
+    else
+        : > "$tmpfile"
+    fi
+    
+    echo "${key}=${value}" >> "$tmpfile"
+    mv "$tmpfile" "$CONFIG_FILE"
+}
+
+load_config
 
 # ----------------------------
 # 1️⃣ Select Docker Image
@@ -26,26 +45,32 @@ fi
 echo "✅ Selected image: $IMAGE"
 
 # ----------------------------
-# 2️⃣ Build Volume Mounts
+# 2️⃣ Build Volume Mounts & PATH
 # ----------------------------
 VOLUMES=""
 ANTHROPIC_VARS=""
+declare -a PATH_EXTRAS_ARR=("/root/.local/bin")
+
+WORKSPACE_PATH="${WORKSPACE_PATH:-$PWD}"
 
 [[ -d "$HOME/.config" ]] && VOLUMES="$VOLUMES -v $HOME/.config:/root/.config:ro"
 [[ -d "$HOME/.claude" ]] && VOLUMES="$VOLUMES -v $HOME/.claude:/root/.claude"
 [[ -x "$HOME/.opencode/bin/opencode" ]] && {
     echo "🔧 opencode binary found, adding to PATH"
-    PATH_EXTRAS="/root/.local/bin:/root/.opencode/bin"
-} || PATH_EXTRAS="/root/.local/bin"
+    PATH_EXTRAS_ARR+=("/root/.opencode/bin")
+}
 [[ -d "$HOME/.opencode" ]] && VOLUMES="$VOLUMES -v $HOME/.opencode:/root/.opencode"
 [[ -x "$HOME/.claudecode/bin/claude" ]] && {
     echo "🔧 claude binary found, adding to PATH and enabling Anthropic emulation"
-    PATH_EXTRAS="${PATH_EXTRAS:+$PATH_EXTRAS:}/root/.claudecode/bin"
+    PATH_EXTRAS_ARR+=("/root/.claudecode/bin")
     ANTHROPIC_VARS="-e ANTHROPIC_AUTH_TOKEN=ollama -e ANTHROPIC_API_KEY= -e ANTHROPIC_BASE_URL=http://localhost:11433"
 }
 [[ -d "$HOME/.claudecode" ]] && VOLUMES="$VOLUMES -v $HOME/.claudecode:/root/.claudecode"
 [[ -d "$HOME/.local" ]] && VOLUMES="$VOLUMES -v $HOME/.local:/root/.local"
 [[ -f "$HOME/.bashrc" ]] && VOLUMES="$VOLUMES -v $HOME/.bashrc:/root/.bashrc:ro"
+
+PATH_EXTRAS=$(printf "/%s:" "${PATH_EXTRAS_ARR[@]}")
+PATH_EXTRAS="${PATH_EXTRAS%/}"
 
 echo "📂 Volumes configured"
 
@@ -61,20 +86,34 @@ fi
 # ----------------------------
 # 4️⃣ Configure X11 Access
 # ----------------------------
-if ! command -v xhost >/dev/null 2>&1; then
-    echo "❌ Error: xhost not found. GUI apps will not work."
-    exit 1
+X11_ENABLED="${SKIP_X11:-false}"
+
+if [[ "$X11_ENABLED" != "true" ]]; then
+    if ! command -v xhost >/dev/null 2>&1; then
+        echo "❌ Error: xhost not found. GUI apps will not work."
+        exit 1
+    fi
+    xhost +local:docker 2>&1 || { echo "⚠️  Warning: Could not configure X11 access."; }
 fi
-xhost +local:docker 2>&1 || { echo "⚠️  Warning: Could not configure X11 access."; }
+
+# Setup cleanup trap to revoke xhost access on exit
+cleanup() {
+    if [[ "$X11_ENABLED" != "true" ]]; then
+        xhost -local:docker 2>/dev/null || true
+    fi
+}
+trap cleanup EXIT
 
 # ----------------------------
 # 5️⃣ Display Configuration Summary
 # ----------------------------
 printf "\n🔧 Docker container parameters:\n"
 printf "  📦 Image: %s\n" "$IMAGE"
-printf "  📁 Working dir: /workspace\n"
-printf "  🖥️  DISPLAY: $DISPLAY\n"
+printf "  📁 Working dir: /workspace (host: %s)\n" "$WORKSPACE_PATH"
 printf "  🛠️  PATH extras: %s\n" "${PATH_EXTRAS#/:}"
+if [[ "$X11_ENABLED" != "true" ]]; then
+    printf "  🖥️  DISPLAY: $DISPLAY\n"
+fi
 if [[ -n "$GPU_FLAGS" ]]; then
     printf "  🎮 GPU: enabled\n"
 fi
@@ -102,16 +141,20 @@ fi
 # ----------------------------
 echo "🚀 Launching dev environment..."
 
+X11_VOLUMES=""
+if [[ "$X11_ENABLED" != "true" ]]; then
+    X11_VOLUMES="-e DISPLAY=$DISPLAY -v /tmp/.X11-unix:/tmp/.X11-unix"
+fi
+
 docker run --rm -it \
     --network host --cap-add=SYS_PTRACE --security-opt seccomp=unconfined \
     $GPU_FLAGS \
-    -v "$PWD:/workspace" \
+    -v "$WORKSPACE_PATH:/workspace" \
     -e PATH="$PATH_EXTRAS:$PATH" \
     $ANTHROPIC_VARS \
     $VOLUMES \
     -v /var/run/docker.sock:/var/run/docker.sock \
-    -e DISPLAY=$DISPLAY \
+    $X11_VOLUMES \
     -e COLORTERM=truecolor \
-    -v /tmp/.X11-unix:/tmp/.X11-unix \
     -w /workspace \
     "$IMAGE" || { echo "❌ Error: Failed to start Docker container."; exit 1; }
