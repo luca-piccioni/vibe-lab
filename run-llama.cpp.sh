@@ -145,6 +145,7 @@ VRAM=$(get_vram_mb)
 echo "💾 GPU VRAM: ${VRAM} MB"
 
 # Detect model family
+is_qwen36_model() { [[ "$MODEL_DIR" == *Qwen3.6* ]]; }
 is_qwen35_model() { [[ "$MODEL_DIR" == *Qwen3.5* ]]; }
 is_qwen25_model() { [[ "$MODEL_DIR" == *Qwen2.5* ]]; }
 is_devstral2_model() { [[ "$MODEL_DIR" == *Devstral-Small-2* ]]; }
@@ -322,7 +323,7 @@ _compute_qwen35_ctx() {
 
 
 # Set the model-specific limits
-if   is_qwen35_model; then
+if   is_qwen35_model || is_qwen36_model; then
     BASE_CTX_MAX=262144
     BASE_SUPPORT_YARN=true
     USE_CHAT_KWARGS=true
@@ -529,11 +530,11 @@ elif is_gemma4; then
     PRESET_THINKING_GENERAL_REPEAT_PENALTY=1.0
 
     # Thinking (Precise/Coding)
-    PRESET_THINKING_PRECISE_TEMP=1.0
-    PRESET_THINKING_PRECISE_TOP_P=0.95
+    PRESET_THINKING_PRECISE_TEMP=0.2
+    PRESET_THINKING_PRECISE_TOP_P=0.90
     PRESET_THINKING_PRECISE_TOP_K=64
-    PRESET_THINKING_PRECISE_MIN_P=0.01
-    PRESET_THINKING_PRECISE_REPEAT_PENALTY=1.0
+    PRESET_THINKING_PRECISE_MIN_P=0.1
+    PRESET_THINKING_PRECISE_REPEAT_PENALTY=1.05
 
     # Instruct (General)
     PRESET_INSTRUCT_GENERAL_TEMP=1.0
@@ -621,20 +622,20 @@ if [[ "$CUSTOM_CTX" == *"Keep default"* ]]; then
     CTX_SIZE=$BASE_CTX_DEFAULT
 elif [[ "$CUSTOM_CTX" == *"Use maximum"* && "$CUSTOM_CTX" != *"YaRN"* ]]; then
     CTX_SIZE=$BASE_CTX_MAX
-elif [[ "$CUSTOM_CTX" == *"4K"* ]]; then
-    CTX_SIZE=4096
-elif [[ "$CUSTOM_CTX" == *"8K"* ]]; then
-    CTX_SIZE=8192
-elif [[ "$CUSTOM_CTX" == *"16K"* ]]; then
-    CTX_SIZE=16384
-elif [[ "$CUSTOM_CTX" == *"32K"* ]]; then
-    CTX_SIZE=32768
-elif [[ "$CUSTOM_CTX" == *"64K"* ]]; then
-    CTX_SIZE=65536
-elif [[ "$CUSTOM_CTX" == *"128K"* ]]; then
-    CTX_SIZE=131072
 elif [[ "$CUSTOM_CTX" == *"192K"* ]]; then
     CTX_SIZE=196608
+elif [[ "$CUSTOM_CTX" == *"128K"* ]]; then
+    CTX_SIZE=131072
+elif [[ "$CUSTOM_CTX" == *"64K"* ]]; then
+    CTX_SIZE=65536
+elif [[ "$CUSTOM_CTX" == *"32K"* ]]; then
+    CTX_SIZE=32768
+elif [[ "$CUSTOM_CTX" == *"16K"* ]]; then
+    CTX_SIZE=16384
+elif [[ "$CUSTOM_CTX" == *"8K"* ]]; then
+    CTX_SIZE=8192
+elif [[ "$CUSTOM_CTX" == *"4K"* ]]; then
+    CTX_SIZE=4096
 elif [[ "$CUSTOM_CTX" == *"2x YARN"* ]]; then
     CTX_SIZE=$(( BASE_CTX_MAX * 2 ))
 elif [[ "$CUSTOM_CTX" == *"4x YARN"* ]]; then
@@ -674,7 +675,11 @@ case "$INTERACTION_MODE" in
         PRESET_PRESENCE_PENALTY=$PRESET_THINKING_GENERAL_PRESENCE_PENALTY
         PRESET_REPEAT_PENALTY=$PRESET_THINKING_GENERAL_REPEAT_PENALTY
 
-        CHAT_KWARGS='{"enable_thinking":true}'
+        if is_qwen36_model; then
+            CHAT_KWARGS='{"preserve_thinking":true}'
+        else
+            CHAT_KWARGS='{"enable_thinking":true}'
+        fi
         ;;
     coding)
         PRESET_TEMP=$PRESET_THINKING_PRECISE_TEMP
@@ -684,7 +689,11 @@ case "$INTERACTION_MODE" in
         PRESET_PRESENCE_PENALTY=$PRESET_THINKING_PRECISE_PRESENCE_PENALTY
         PRESET_REPEAT_PENALTY=$PRESET_THINKING_PRECISE_REPEAT_PENALTY
 
-        CHAT_KWARGS='{"enable_thinking":true}'
+        if is_qwen36_model; then
+            CHAT_KWARGS='{"preserve_thinking":true}'
+        else
+            CHAT_KWARGS='{"enable_thinking":true}'
+        fi
         ;;
     reasoning)
         PRESET_TEMP=$PRESET_INSTRUCT_GENERAL_TEMP
@@ -704,7 +713,7 @@ case "$INTERACTION_MODE" in
         PRESET_PRESENCE_PENALTY=$PRESET_INSTRUCT_PRECISE_PRESENCE_PENALTY
         PRESET_REPEAT_PENALTY=$PRESET_INSTRUCT_PRECISE_REPEAT_PENALTY
 
-        CHAT_KWARGS='{"enable_thinking":false}'
+         CHAT_KWARGS='{"enable_thinking":false}'
         ;;
     deterministic)
         CHAT_KWARGS='{"enable_thinking":false}'
@@ -795,7 +804,7 @@ if [[ -n "$LLAMA_ARGS" ]]; then
 fi
 
 CMD+=(
-    --host 0.0.0.0 --port 11433
+    --host 0.0.0.0 --port 11434
     -m "/models/$MODEL"
     -c "$CTX_SIZE"
     $DEFAULT_BATCH
